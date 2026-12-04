@@ -3,36 +3,57 @@ import { readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-// Prefer this checkout's peer dependencies; also support Pi's managed install.
-const local = createRequire(new URL("../package.json", import.meta.url));
-let manifest;
-try {
-  let directory = dirname(local.resolve("@earendil-works/pi-coding-agent"));
-  while (directory !== dirname(directory)) {
-    const candidate = join(directory, "package.json");
-    if (
-      existsSync(candidate) &&
-      JSON.parse(readFileSync(candidate, "utf8")).name ===
-        "@earendil-works/pi-coding-agent"
-    ) {
-      manifest = candidate;
-      break;
-    }
-    directory = dirname(directory);
+
+// Locate the pi-coding-agent package.json. Order:
+// 1. A node_modules tree above this checkout (npm ci installs the dev
+//    dependencies; CI runs without a Pi managed install).
+// 2. Pi's managed install (~/.pi/agent/install) for local development.
+const here = dirname(fileURLToPath(new URL(".", import.meta.url)));
+
+function findInNodeModules(start) {
+  let dir = start;
+  for (;;) {
+    const candidate = join(
+      dir,
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent",
+      "package.json",
+    );
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
   }
-  if (!manifest) throw new Error("Pi package manifest not found");
-} catch {
-  const install = join(homedir(), ".pi/agent/install");
-  const version = readFileSync(join(install, "current-version"), "utf8").trim();
-  manifest = join(
-    install,
-    "releases",
-    version,
-    "node_modules/@earendil-works/pi-coding-agent/package.json",
-  );
-  if (!existsSync(manifest))
-    throw new Error("Install Pi peer dependencies before running tests");
 }
+
+let manifest = findInNodeModules(here);
+
+if (!manifest) {
+  const install = join(homedir(), ".pi/agent/install");
+  const versionFile = join(install, "current-version");
+  if (existsSync(versionFile)) {
+    const version = readFileSync(versionFile, "utf8").trim();
+    const candidate = join(
+      install,
+      "releases",
+      version,
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent",
+      "package.json",
+    );
+    if (existsSync(candidate)) manifest = candidate;
+  }
+}
+
+if (!manifest) {
+  throw new Error(
+    "Install Pi peer dependencies before running tests " +
+      "(npm ci, or install Pi for the managed-install fallback)",
+  );
+}
+
 export const r = createRequire(manifest);
 export const base = join(manifest, "../../..") + "/";
 export const j = r("jiti").createJiti(import.meta.url, {
